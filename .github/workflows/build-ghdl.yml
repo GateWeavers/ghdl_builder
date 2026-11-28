@@ -57,7 +57,7 @@ jobs:
             set -euo pipefail
             mkdir -p "$BUILD_DIR" "$PREFIX"
 
-            GNATMAKE_BIN="gnatmake -largs -static"
+            GNATMAKE_BIN="-largs -static"
 
             cd "$BUILD_DIR"
 
