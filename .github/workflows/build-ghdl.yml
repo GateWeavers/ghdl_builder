@@ -1,4 +1,4 @@
-name: Build Static GHDL from Commit
+name: Build Static GHDL
 
 on:
   workflow_dispatch:
@@ -59,21 +59,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$BUILD_DIR" "$PREFIX"
-
-          GNATMAKE_BIN="${{ runner.temp }}/gnatmake-static"
-          cat <<'EOF' > "$GNATMAKE_BIN"
-          #!/usr/bin/env bash
-          set -euo pipefail
-          exec gnatmake "$@" -largs -static
-          EOF
-          chmod +x "$GNATMAKE_BIN"
-
           cd "$BUILD_DIR"
 
           CONFIGURE_ARGS=(
             "--srcdir=${{ github.workspace }}/ghdl-src"
             "--prefix=$PREFIX"
-            "GNATMAKE=$GNATMAKE_BIN"
           )
 
           if [ "${{ inputs.backend }}" = "llvm" ]; then
@@ -81,7 +71,7 @@ jobs:
           fi
 
           "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
-          make -j"$(nproc)"
+          make -j"$(nproc)" GNAT_BARGS="-bargs -E -static" GNAT_LARGS="-static -lz"
           make install
 
       - name: Verify static linking, compute checksums, and package archive
