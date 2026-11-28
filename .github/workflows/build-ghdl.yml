@@ -1,0 +1,106 @@
+name: Build Static GHDL
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: "Commit SHA (or branch/tag) in ghdl/ghdl to build"
+        required: true
+        type: string
+      major:
+        description: "Major release version number"
+        required: true
+        default: "7"
+        type: string
+      minor:
+        description: "Minor release version number"
+        required: true
+        default: "0"
+        type: string
+      backend:
+        description: "GHDL backend (mcode or llvm)"
+        required: false
+        default: "mcode"
+        type: choice
+        options:
+          - mcode
+          - llvm
+
+permissions:
+  contents: write
+
+jobs:
+  build-static:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout ghdl/ghdl at target commit
+        uses: actions/checkout@v4
+        with:
+          repository: ghdl/ghdl
+          ref: ${{ inputs.commit_sha }}
+          path: ghdl-src
+
+      - name: Install build dependencies and static libraries
+        run: |
+          sudo apt-get update
+          if [ "${{ inputs.backend }}" = "llvm" ]; then
+            sudo apt-get install -y gnat make llvm-dev clang zlib1g-dev libzstd-dev libtinfo-dev
+          else
+            sudo apt-get install -y gnat make zlib1g-dev
+          fi
+
+      - name: Configure and build static GHDL out-of-tree
+        env:
+          PREFIX: ${{ runner.temp }}/ghdl-static
+          BUILD_DIR: ${{ runner.temp }}/ghdl-build
+        run: |
+          mkdir -p "$BUILD_DIR" "$PREFIX"
+          cd "$BUILD_DIR"
+
+          CONFIGURE_ARGS=(
+            "--srcdir=${{ github.workspace }}/ghdl-src"
+            "--prefix=$PREFIX"
+            "LDFLAGS=-static"
+            "ADA_FLAGS=-O -gnatw.e -largs -static"
+          )
+
+          if [ "${{ inputs.backend }}" = "llvm" ]; then
+            CONFIGURE_ARGS+=("--with-llvm-config=llvm-config")
+          fi
+
+          "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
+          make -j"$(nproc)"
+          make install
+
+      - name: package archive
+        id: pkg
+        run: |
+          SHORT_SHA="$(git -C ghdl-src rev-parse --short=12 HEAD)"
+          TAG="v${{ inputs.major }}.${{ inputs.minor }}-${SHORT_SHA}"
+          ARCHIVE_NAME="ghdl-${{ inputs.backend }}-linux-x86_64-static-${SHORT_SHA}.tar.gz"
+          ARCHIVE_PATH="${{ runner.temp }}/${ARCHIVE_NAME}"
+
+          echo "=== Binary link check ==="
+          file "${{ runner.temp }}/ghdl-static/bin/ghdl"
+          ldd "${{ runner.temp }}/ghdl-static/bin/ghdl" || true
+
+          tar -C "${{ runner.temp }}/ghdl-static" -czf "$ARCHIVE_PATH" .
+
+          SHA256_HEX="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
+          INTEGRITY="sha256-$(openssl dgst -sha256 -binary "$ARCHIVE_PATH" | base64 -w 0)"
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "archive_path=$ARCHIVE_PATH" >> "$GITHUB_OUTPUT"
+          echo "archive_name=$ARCHIVE_NAME" >> "$GITHUB_OUTPUT"
+          echo "Archive:   $ARCHIVE_NAME"
+          echo "SHA-256:   $SHA256_HEX"
+          echo "Integrity: $INTEGRITY"
+
+      - name: Create GitHub Release with static archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.pkg.outputs.tag }}" \
+            "${{ steps.pkg.outputs.archive_path }}#${{ steps.pkg.outputs.archive_name }}" \
+            --title "GHDL ${{ steps.pkg.outputs.tag }} (${{ inputs.backend }}, static)" \
+            --notes "Static build from \`ghdl/ghdl\` at commit \`${{ inputs.commit_sha }}\` (\`${{ inputs.backend }}\`)."
