@@ -49,28 +49,32 @@ jobs:
             sudo apt-get install -y gnat make zlib1g-dev
           fi
 
-      - name: Configure and build static GHDL out-of-tree
-        env:
-          PREFIX: ${{ runner.temp }}/ghdl-static
-          BUILD_DIR: ${{ runner.temp }}/ghdl-build
-        run: |
-          mkdir -p "$BUILD_DIR" "$PREFIX"
-          cd "$BUILD_DIR"
+          - name: Configure and build static GHDL out-of-tree
+          env:
+            PREFIX: ${{ runner.temp }}/ghdl-static
+            BUILD_DIR: ${{ runner.temp }}/ghdl-build
+          run: |
+            set -euo pipefail
+            mkdir -p "$BUILD_DIR" "$PREFIX"
 
-          CONFIGURE_ARGS=(
-            "--srcdir=${{ github.workspace }}/ghdl-src"
-            "--prefix=$PREFIX"
-            "LDFLAGS=-static"
-            "ADA_FLAGS=-O -gnatw.e -largs -static"
-          )
+            GNATMAKE_BIN="gnatmake -largs -static"
 
-          if [ "${{ inputs.backend }}" = "llvm" ]; then
-            CONFIGURE_ARGS+=("--with-llvm-config=llvm-config")
-          fi
+            cd "$BUILD_DIR"
 
-          "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
-          make -j"$(nproc)"
-          make install
+            CONFIGURE_ARGS=(
+              "--srcdir=${{ github.workspace }}/ghdl-src"
+              "--prefix=$PREFIX"
+              "LDFLAGS=-static"
+              "GNATMAKE=$GNATMAKE_BIN"
+            )
+
+            if [ "${{ inputs.backend }}" = "llvm" ]; then
+              CONFIGURE_ARGS+=("--with-llvm-config=llvm-config")
+            fi
+
+            "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
+            make -j"$(nproc)"
+            make install
 
       - name: package archive
         id: pkg
