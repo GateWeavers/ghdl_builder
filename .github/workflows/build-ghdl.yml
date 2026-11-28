@@ -50,10 +50,10 @@ jobs:
           fi
 
       - name: Configure and build static GHDL out-of-tree
-          env:
-            PREFIX: ${{ runner.temp }}/ghdl-static
-            BUILD_DIR: ${{ runner.temp }}/ghdl-build
-          run: |
+        env:
+        PREFIX: ${{ runner.temp }}/ghdl-static
+        BUILD_DIR: ${{ runner.temp }}/ghdl-build
+        run: |
             set -euo pipefail
             mkdir -p "$BUILD_DIR" "$PREFIX"
 
@@ -62,14 +62,14 @@ jobs:
             cd "$BUILD_DIR"
 
             CONFIGURE_ARGS=(
-              "--srcdir=${{ github.workspace }}/ghdl-src"
-              "--prefix=$PREFIX"
-              "LDFLAGS=-static"
-              "GNATMAKE=$GNATMAKE_BIN"
+                "--srcdir=${{ github.workspace }}/ghdl-src"
+                "--prefix=$PREFIX"
+                "LDFLAGS=-static"
+                "GNATMAKE=$GNATMAKE_BIN"
             )
 
             if [ "${{ inputs.backend }}" = "llvm" ]; then
-              CONFIGURE_ARGS+=("--with-llvm-config=llvm-config")
+                CONFIGURE_ARGS+=("--with-llvm-config=llvm-config")
             fi
 
             "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
