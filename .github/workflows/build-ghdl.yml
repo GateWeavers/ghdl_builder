@@ -51,8 +51,8 @@ jobs:
 
       - name: Configure and build static GHDL out-of-tree
         env:
-        PREFIX: ${{ runner.temp }}/ghdl-static
-        BUILD_DIR: ${{ runner.temp }}/ghdl-build
+          PREFIX: ${{ runner.temp }}/ghdl-static
+          BUILD_DIR: ${{ runner.temp }}/ghdl-build
         run: |
             set -euo pipefail
             mkdir -p "$BUILD_DIR" "$PREFIX"
