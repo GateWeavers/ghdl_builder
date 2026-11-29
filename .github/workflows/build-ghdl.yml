@@ -35,10 +35,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      # - name: Checkout ghdl_builder repository
-      #   uses: actions/checkout@v4
-      #   with:
-      #     path: builder-repo
+      - name: Checkout ghdl_builder repository
+        uses: actions/checkout@v4
 
       - name: Checkout ghdl/ghdl at target commit
         uses: actions/checkout@v4
