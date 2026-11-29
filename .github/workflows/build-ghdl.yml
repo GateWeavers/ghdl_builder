@@ -56,21 +56,21 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-from pathlib import Path
+          from pathlib import Path
 
-makefile_in = Path("${{ github.workspace }}/ghdl-src/Makefile.in")
-content = makefile_in.read_text(encoding="utf-8")
+          makefile_in = Path("${{ github.workspace }}/ghdl-src/Makefile.in")
+          content = makefile_in.read_text(encoding="utf-8")
 
-# Inject $(GNAT_LARGS) right after -largs on executable rules if not already present
-lines = content.splitlines(keepends=True)
-out = []
-for line in lines:
-    if "-largs " in line and "$(GNAT_LARGS)" not in line and "-shared" not in line:
-        line = line.replace("-largs ", "-largs $(GNAT_LARGS) ", 1)
-    out.append(line)
+          # Inject $(GNAT_LARGS) right after -largs on executable rules if not already present
+          lines = content.splitlines(keepends=True)
+          out = []
+          for line in lines:
+              if "-largs " in line and "$(GNAT_LARGS)" not in line and "-shared" not in line:
+                  line = line.replace("-largs ", "-largs $(GNAT_LARGS) ", 1)
+              out.append(line)
 
-makefile_in.write_text("".join(out), encoding="utf-8")
-PY
+          makefile_in.write_text("".join(out), encoding="utf-8")
+          PY
           grep -n -- "-largs" "${{ github.workspace }}/ghdl-src/Makefile.in"
 
       - name: Configure and build static GHDL out-of-tree
