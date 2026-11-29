@@ -60,7 +60,7 @@ jobs:
       - name: Patch Makefile.in to support GNAT_LARGS and remove -shared-libgcc
         run: |
             set -euo pipefail
-            cd ${{ github.workspace }}/patches"
+            cd "${{ github.workspace }}/patches"
             ls
             cd "${{ github.workspace }}/ghdl-src"
             patch -p1 < "${{ github.workspace }}/patches/ghdl_largs.patch"
