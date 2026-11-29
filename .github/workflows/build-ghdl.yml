@@ -35,6 +35,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      # - name: Checkout ghdl_builder repository
+      #   uses: actions/checkout@v4
+      #   with:
+      #     path: builder-repo
+
       - name: Checkout ghdl/ghdl at target commit
         uses: actions/checkout@v4
         with:
@@ -54,11 +59,9 @@ jobs:
 
       - name: Patch Makefile.in to support GNAT_LARGS and remove -shared-libgcc
         run: |
-            ls
-            pwd
-            cd ${{ github.workspace }}/ghdl-src
-            patch -p1 < $WORK_DIR/patches/ghdl_largs.patch
-
+            set -euo pipefail
+            cd "${{ github.workspace }}/ghdl-src"
+            patch -p1 < "${{ github.workspace }}/patches/ghdl_largs.patch"
 
       - name: Configure and build static GHDL out-of-tree
         env:
