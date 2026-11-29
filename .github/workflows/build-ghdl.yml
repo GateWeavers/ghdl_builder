@@ -57,7 +57,7 @@ jobs:
             ls
             pwd
             cd ${{ github.workspace }}/ghdl-src
-            patch -p1 < $WORK_DIR/patches/ghdl/ghdl_largs.patch
+            patch -p1 < $WORK_DIR/patches/ghdl_largs.patch
 
 
       - name: Configure and build static GHDL out-of-tree
