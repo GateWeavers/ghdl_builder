@@ -55,13 +55,41 @@ jobs:
               sudo apt-get install -y gnat make libc6-dev zlib1g-dev file
             fi
 
-      - name: Patch Makefile.in to support GNAT_LARGS and remove -shared-libgcc
+      - name: Reset ghdl-src and patch Makefile.in for GNAT_LARGS
         run: |
             set -euo pipefail
-            cd "${{ github.workspace }}/patches"
-            ls
             cd "${{ github.workspace }}/ghdl-src"
-            patch -p1 < "${{ github.workspace }}/patches/ghdl_largs.patch"
+            git checkout -- .
+            git clean -fd
+
+            python3 - <<'PY'
+            from pathlib import Path
+
+            makefile_in = Path("Makefile.in")
+            lines = makefile_in.read_text(encoding="utf-8").splitlines(keepends=True)
+            out = []
+            for line in lines:
+                if "-largs" in line and "-shared" not in line:
+                    line = line.replace(" -shared-libgcc", "")
+                    if "$(GNAT_LARGS)" not in line:
+                        if line.endswith("\r\n"):
+                            body, nl = line[:-2], "\r\n"
+                        elif line.endswith("\n"):
+                            body, nl = line[:-1], "\n"
+                        else:
+                            body, nl = line, "\n"
+
+                        stripped = body.rstrip()
+                        if stripped.endswith("\\"):
+                            body = stripped[:-1].rstrip() + " $(GNAT_LARGS) \\"
+                        else:
+                            body = body + " $(GNAT_LARGS)"
+                        line = body + nl
+                out.append(line)
+
+            makefile_in.write_text("".join(out), encoding="utf-8")
+            PY
+            grep -n -- "-largs\|shared-libgcc" Makefile.in || true
 
       - name: Configure and build static GHDL out-of-tree
         env:
@@ -82,6 +110,7 @@ jobs:
             fi
 
             "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
+            grep -n "GNAT_LARGS" Makefile || true
             make -j"$(nproc)" GNAT_BARGS="-bargs -E -static" GNAT_LARGS="-static -lz"
             make install
 
