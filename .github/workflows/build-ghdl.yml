@@ -27,12 +27,17 @@ on:
           - llvm
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-static:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
+      - name: Checkout ghdl_builder repository
+        uses: actions/checkout@v4
+
       - name: Checkout ghdl/ghdl at target commit
         uses: actions/checkout@v4
         with:
@@ -40,67 +45,121 @@ jobs:
           ref: ${{ inputs.commit_sha }}
           path: ghdl-src
 
-      - name: Install build dependencies and static libraries
+      - name: Install build dependencies
         run: |
-          sudo apt-get update
-          if [ "${{ inputs.backend }}" = "llvm" ]; then
-            sudo apt-get install -y gnat make llvm-dev clang zlib1g-dev libzstd-dev libtinfo-dev
-          else
-            sudo apt-get install -y gnat make zlib1g-dev
-          fi
+            set -euo pipefail
+            sudo apt-get update
+            if [ "${{ inputs.backend }}" = "llvm" ]; then
+              sudo apt-get install -y gnat make libc6-dev llvm-dev clang zlib1g-dev libzstd-dev libtinfo-dev file
+            else
+              sudo apt-get install -y gnat make libc6-dev zlib1g-dev file
+            fi
+
+      - name: patch Makefile.in
+        run: |
+            set -euo pipefail
+            cd "${{ github.workspace }}/ghdl-src"
+
+            python3 - <<'PY'
+            from pathlib import Path
+
+            path = Path("Makefile.in")
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            out = []
+
+            for line in lines:
+                if "-largs" in line and "-shared " not in line and not line.lstrip().startswith("-shared"):
+                    line = line.replace(" -shared-libgcc", "").replace("-shared-libgcc", "")
+                    if "$(GNAT_LARGS)" not in line:
+                        if "$(LDFLAGS)" in line:
+                            line = line.replace("$(LDFLAGS)", "$(LDFLAGS) $(GNAT_LARGS)", 1)
+                        else:
+                            nl = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+                            body = line[:-len(nl)] if nl else line
+                            stripped = body.rstrip()
+                            if stripped.endswith("\\"):
+                                body = stripped[:-1].rstrip() + " $(GNAT_LARGS) \\"
+                            else:
+                                body = body + " $(GNAT_LARGS)"
+                            line = body + nl
+                out.append(line)
+
+            path.write_text("".join(out), encoding="utf-8")
+
+            updated_lines = path.read_text(encoding="utf-8").splitlines()
+            for idx in (222, 466):
+                assert idx <= len(updated_lines), f"Line {idx} not int Makefile.in"
+                content = updated_lines[idx - 1]
+                print(f"check line {idx}: {content}")
+                assert "$(GNAT_LARGS)" in content, f"Line {idx} is not patched : {content}"
+                assert "-shared-libgcc" not in content, f"line {idx} still has -shared-libgcc : {content}"
+            PY
+
+            grep -n -- "-largs\|shared-libgcc\|GNAT_LARGS" Makefile.in || true
 
       - name: Configure and build static GHDL out-of-tree
         env:
           PREFIX: ${{ runner.temp }}/ghdl-static
           BUILD_DIR: ${{ runner.temp }}/ghdl-build
         run: |
-          mkdir -p "$BUILD_DIR" "$PREFIX"
-          cd "$BUILD_DIR"
+            set -euo pipefail
+            mkdir -p "$BUILD_DIR" "$PREFIX"
+            cd "$BUILD_DIR"
 
-          CONFIGURE_ARGS=(
-            "--srcdir=${{ github.workspace }}/ghdl-src"
-            "--prefix=$PREFIX"
-            "LDFLAGS=-static"
-            "ADA_FLAGS=-O -gnatw.e -largs -static"
-          )
+            CONFIGURE_ARGS=(
+              "--srcdir=${{ github.workspace }}/ghdl-src"
+              "--prefix=$PREFIX"
+            )
 
-          if [ "${{ inputs.backend }}" = "llvm" ]; then
-            CONFIGURE_ARGS+=("--with-llvm-config=llvm-config")
-          fi
+            if [ "${{ inputs.backend }}" = "llvm" ]; then
+              CONFIGURE_ARGS+=("--with-llvm-config=llvm-config")
+            fi
 
-          "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
-          make -j"$(nproc)"
-          make install
+            "${{ github.workspace }}/ghdl-src/configure" "${CONFIGURE_ARGS[@]}"
+            grep -n -C 1 "GNAT_LARGS" Makefile || true
+            make -j"$(nproc)" GNAT_BARGS="-bargs -E -static" GNAT_LARGS="-no-pie -static -lz"
+            make install
 
-      - name: package archive
+      - name: Verify static linking, compute checksums, and package archive
         id: pkg
         run: |
-          SHORT_SHA="$(git -C ghdl-src rev-parse --short=12 HEAD)"
-          TAG="v${{ inputs.major }}.${{ inputs.minor }}-${SHORT_SHA}"
-          ARCHIVE_NAME="ghdl-${{ inputs.backend }}-linux-x86_64-static-${SHORT_SHA}.tar.gz"
-          ARCHIVE_PATH="${{ runner.temp }}/${ARCHIVE_NAME}"
+            set -euo pipefail
+            SHORT_SHA="$(git -C ghdl-src rev-parse --short=12 HEAD)"
+            TAG="v${{ inputs.major }}.${{ inputs.minor }}-${SHORT_SHA}"
+            ARCHIVE_NAME="ghdl-${{ inputs.backend }}-linux-x86_64-static-${SHORT_SHA}.tar.gz"
+            ARCHIVE_PATH="${{ runner.temp }}/${ARCHIVE_NAME}"
+            GHDL_BIN="${{ runner.temp }}/ghdl-static/bin/ghdl"
 
-          echo "=== Binary link check ==="
-          file "${{ runner.temp }}/ghdl-static/bin/ghdl"
-          ldd "${{ runner.temp }}/ghdl-static/bin/ghdl" || true
+            echo "=== Static link check ==="
+            file "$GHDL_BIN"
+            ldd "$GHDL_BIN" || true
 
-          tar -C "${{ runner.temp }}/ghdl-static" -czf "$ARCHIVE_PATH" .
+            tar -C "${{ runner.temp }}/ghdl-static" -czf "$ARCHIVE_PATH" .
 
-          SHA256_HEX="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
-          INTEGRITY="sha256-$(openssl dgst -sha256 -binary "$ARCHIVE_PATH" | base64 -w 0)"
+            SHA256_HEX="$(sha256sum "$ARCHIVE_PATH" | awk '{print $1}')"
+            INTEGRITY="sha256-$(openssl dgst -sha256 -binary "$ARCHIVE_PATH" | base64 -w 0)"
 
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "archive_path=$ARCHIVE_PATH" >> "$GITHUB_OUTPUT"
-          echo "archive_name=$ARCHIVE_NAME" >> "$GITHUB_OUTPUT"
-          echo "Archive:   $ARCHIVE_NAME"
-          echo "SHA-256:   $SHA256_HEX"
-          echo "Integrity: $INTEGRITY"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "archive_path=$ARCHIVE_PATH" >> "$GITHUB_OUTPUT"
+            echo "archive_name=$ARCHIVE_NAME" >> "$GITHUB_OUTPUT"
+            echo "sha256_hex=$SHA256_HEX" >> "$GITHUB_OUTPUT"
+            echo "integrity=$INTEGRITY" >> "$GITHUB_OUTPUT"
 
-      - name: Create GitHub Release with static archive
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "${{ steps.pkg.outputs.tag }}" \
-            "${{ steps.pkg.outputs.archive_path }}#${{ steps.pkg.outputs.archive_name }}" \
-            --title "GHDL ${{ steps.pkg.outputs.tag }} (${{ inputs.backend }}, static)" \
-            --notes "Static build from \`ghdl/ghdl\` at commit \`${{ inputs.commit_sha }}\` (\`${{ inputs.backend }}\`)."
+            echo "Archive:   $ARCHIVE_NAME"
+            echo "SHA-256:   $SHA256_HEX"
+            echo "Integrity: $INTEGRITY"
+
+      - name: Publish static GHDL release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "GHDL ${{ steps.pkg.outputs.tag }} (${{ inputs.backend }}, static)"
+          body: |
+            Static build from `ghdl/ghdl` at commit `${{ inputs.commit_sha }}`.
+            - **Backend:** `${{ inputs.backend }}`
+            - **Archive:** `${{ steps.pkg.outputs.archive_name }}`
+            - **SHA-256:** `${{ steps.pkg.outputs.sha256_hex }}`
+            - **Bazel `integrity`:** `${{ steps.pkg.outputs.integrity }}`
+          files: ${{ steps.pkg.outputs.archive_path }}
+          fail_on_unmatched_files: true
