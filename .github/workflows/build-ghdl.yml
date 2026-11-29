@@ -52,7 +52,7 @@ jobs:
             sudo apt-get install -y gnat make libc6-dev zlib1g-dev file
           fi
 
-      - name: Patch Makefile.in to support GNAT_LARGS and remove -shared-libgcc on executables
+      - name: Patch Makefile.in to support GNAT_LARGS and remove -shared-libgcc
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -62,14 +62,15 @@ jobs:
           lines = makefile_in.read_text(encoding="utf-8").splitlines(keepends=True)
           out = []
           for line in lines:
-              if "-largs " in line and "-shared" not in line:
-                  if "$(GNAT_LARGS)" not in line:
-                      line = line.replace("-largs ", "-largs $(GNAT_LARGS) ", 1)
+              if "-largs" in line and "-shared" not in line:
                   line = line.replace(" -shared-libgcc", "")
+                  if "$(GNAT_LARGS)" not in line:
+                      line = line.rstrip("\r\n") + " $(GNAT_LARGS)\n"
               out.append(line)
 
           makefile_in.write_text("".join(out), encoding="utf-8")
           PY
+          grep -n -C 1 "ghdl_mcode.*largs\|-shared-libgcc" "${{ github.workspace }}/ghdl-src/Makefile.in" || true
           grep -n -- "-largs" "${{ github.workspace }}/ghdl-src/Makefile.in"
 
       - name: Configure and build static GHDL out-of-tree
